@@ -7,7 +7,7 @@ manager. Use only scripts you personally trust. This is NOT public multi-user ho
 import asyncio, logging, os, re, shutil, signal, subprocess, sys
 from pathlib import Path
 from urllib.parse import urlparse
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -44,26 +44,29 @@ def process_alive(bot_id):
     return bool(p and p.poll() is None)
 
 def home_keyboard():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📤  Upload Python file", callback_data="upload")],
-        [InlineKeyboardButton("🔗  Import from GitHub", callback_data="github"),
-         InlineKeyboardButton("📦  My Bots", callback_data="bots")],
-        [InlineKeyboardButton("📊  Dashboard", callback_data="dashboard"),
-         InlineKeyboardButton("❔  Help", callback_data="help")]
-    ])
+    return ReplyKeyboardMarkup(
+        [
+            [KeyboardButton("📤 Upload Python"), KeyboardButton("🔗 Import GitHub")],
+            [KeyboardButton("📦 My Bots"), KeyboardButton("📊 Dashboard")],
+            [KeyboardButton("❔ Help"), KeyboardButton("🆘 Support")]
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="Choose a BotHost action..."
+    )
 
 async def show_home(message, edit=False):
-    text = ("🚀 **BotHost Control Center**\n"
-            "━━━━━━━━━━━━━━━━━━\n"
-            "Manage your personal Python bots from one place.\n\n"
-            f"📦 Saved scripts: **{len(all_bots())}**\n"
-            f"🟢 Running now: **{sum(process_alive(p.name) for p in all_bots())}**\n"
-            f"⚙️ Concurrent limit: **{MAX_PROCS}**\n\n"
-            "Choose an action below.")
-    if edit:
-        await message.edit_text(text, reply_markup=home_keyboard(), parse_mode="Markdown")
-    else:
-        await message.reply_text(text, reply_markup=home_keyboard(), parse_mode="Markdown")
+    text = (
+        "🚀 Welcome to the BotHost by Sandeep!\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Your personal Python bot management panel.\n\n"
+        f"📦 Saved bots: {len(all_bots())}\n"
+        f"🟢 Running bots: {sum(process_alive(p.name) for p in all_bots())}\n"
+        f"⚙️ Concurrent bot limit: {MAX_PROCS}\n\n"
+        "Use the keyboard below to manage your bots.\n\n"
+        "💬 Support: @MEGHABHAILODDER"
+    )
+    await message.reply_text(text, reply_markup=home_keyboard())
 
 
 async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -250,11 +253,45 @@ async def menu_callback(update, context):
 
 async def text_input(update, context):
     if not admin(update): return await denied(update)
+    value = update.effective_message.text.strip()
     if context.user_data.pop("awaiting_github",False):
-        await import_repo(update,context,update.effective_message.text.strip())
+        await import_repo(update,context,value)
+    elif value == "📤 Upload Python":
+        await update.effective_message.reply_text(
+            "📤 Send your trusted Python script as a .py document.",
+            reply_markup=home_keyboard()
+        )
+    elif value == "🔗 Import GitHub":
+        context.user_data["awaiting_github"] = True
+        await update.effective_message.reply_text(
+            "🔗 Send the public GitHub repository URL. It must contain bot.py at its root.",
+            reply_markup=home_keyboard()
+        )
+    elif value == "📦 My Bots":
+        await send_bots(update.effective_message)
+    elif value == "📊 Dashboard":
+        await show_home(update.effective_message)
+    elif value == "❔ Help":
+        await update.effective_message.reply_text(
+            "❔ BotHost Help\\n\\n"
+            "• Upload a trusted .py file\\n"
+            "• Import a public GitHub repository with bot.py at its root\\n"
+            "• My Bots lets you start, stop, restart, view logs and delete scripts\\n\\n"
+            "🔒 Admin-only personal runner. Scripts execute with this device account's permissions. "
+            "Only run code you trust.\\n\\n"
+            "Support: @MEGHABHAILODDER",
+            reply_markup=home_keyboard()
+        )
+    elif value == "🆘 Support":
+        await update.effective_message.reply_text(
+            "🆘 BotHost Support\\nContact: @MEGHABHAILODDER",
+            reply_markup=home_keyboard()
+        )
     else:
-        await update.effective_message.reply_text("Use the dashboard buttons below or /start.",
-            reply_markup=home_keyboard())
+        await update.effective_message.reply_text(
+            "Please choose an option from the BotHost keyboard, or send /start.",
+            reply_markup=home_keyboard()
+        )
 
 async def startbot(update, context):
     if not admin(update): return await denied(update)
