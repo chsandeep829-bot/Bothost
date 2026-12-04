@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""BotHost — Docker-free, ADMIN-ONLY personal bot runner.
+"""BotHost — Docker-free, ADMIN-ONLY personal runner.
 
 WARNING: Uploaded Python programs execute with the same OS permissions as this
-manager. This is suitable only for scripts you personally trust on a private
-device/server. It is NOT safe for public multi-user hosting.
+manager. Use only scripts you personally trust. This is NOT public multi-user hosting.
 """
-import asyncio, logging, os, re, shutil, signal, subprocess, sys, tempfile
+import asyncio, logging, os, re, shutil, signal, subprocess, sys
 from pathlib import Path
 from urllib.parse import urlparse
-from telegram import Update
-from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 ADMINS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
@@ -17,7 +16,7 @@ ROOT = Path(os.getenv("BOTHOST_DATA", "./bothost-data")).resolve()
 APPS = ROOT / "apps"
 MAX_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", "262144"))
 MAX_PROCS = int(os.getenv("MAX_RUNNING_BOTS", "3"))
-PROCS = {}  # bot_id -> subprocess.Popen
+PROCS = {}
 LOG = logging.getLogger("bothost")
 if not TOKEN:
     raise SystemExit("Set TELEGRAM_BOT_TOKEN.")
@@ -44,45 +43,64 @@ def process_alive(bot_id):
     p = PROCS.get(str(bot_id))
     return bool(p and p.poll() is None)
 
+def home_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📤  Upload Python file", callback_data="upload")],
+        [InlineKeyboardButton("🔗  Import from GitHub", callback_data="github"),
+         InlineKeyboardButton("📦  My Bots", callback_data="bots")],
+        [InlineKeyboardButton("📊  Dashboard", callback_data="dashboard"),
+         InlineKeyboardButton("❔  Help", callback_data="help")]
+    ])
+
+async def show_home(message, edit=False):
+    text = ("🚀 **BotHost Control Center**\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            "Manage your personal Python bots from one place.\n\n"
+            f"📦 Saved scripts: **{len(all_bots())}**\n"
+            f"🟢 Running now: **{sum(process_alive(p.name) for p in all_bots())}**\n"
+            f"⚙️ Concurrent limit: **{MAX_PROCS}**\n\n"
+            "Choose an action below.")
+    if edit:
+        await message.edit_text(text, reply_markup=home_keyboard(), parse_mode="Markdown")
+    else:
+        await message.reply_text(text, reply_markup=home_keyboard(), parse_mode="Markdown")
+
 async def denied(update):
-    await update.effective_message.reply_text("Admin-only personal runner. Your account is not authorized.")
+    await update.effective_message.reply_text("🔒 Admin-only personal runner. Your account is not authorized.")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not admin(update): return await denied(update)
-    await update.message.reply_text(
-        "BotHost (Docker-free personal runner)\n\n"
-        "Send a trusted .py file, or /github https://github.com/owner/repo\n"
-        "/bots — list scripts\n/startbot ID — run\n/stopbot ID — stop\n"
-        "/restartbot ID — restart\n/logs ID — recent output\n/deletebot ID — delete\n"
-        "\nADMIN ONLY: scripts run with this account's OS permissions. Do not accept public uploads."
-    )
+    await show_home(update.effective_message)
 
 async def upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not admin(update): return await denied(update)
-    doc = update.message.document
+    doc = update.effective_message.document
     if not doc.file_name or not doc.file_name.lower().endswith(".py"):
-        return await update.message.reply_text("Upload a .py file.")
+        return await update.effective_message.reply_text("Please upload a .py file.")
     if doc.file_size and doc.file_size > MAX_BYTES:
-        return await update.message.reply_text(f"File too large. Limit: {MAX_BYTES} bytes.")
+        return await update.effective_message.reply_text(f"File too large. Limit: {MAX_BYTES} bytes.")
     bot_id = str(max([int(p.name) for p in all_bots()] + [0]) + 1)
-    dest = botdir(bot_id)
-    dest.mkdir(parents=True)
+    dest = botdir(bot_id); dest.mkdir(parents=True)
     try:
         f = await context.bot.get_file(doc.file_id)
         await f.download_to_drive(custom_path=str(dest / "bot.py"))
         (dest / "bot.log").touch()
-        await update.message.reply_text(f"Saved trusted script as ID {bot_id}. Start with /startbot {bot_id}")
+        await update.effective_message.reply_text(
+            f"✅ Saved as **Bot #{bot_id}**. Review the code, then manage it from My Bots.",
+            parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("▶️ Start bot", callback_data=f"act:start:{bot_id}")],
+                [InlineKeyboardButton("📦 My Bots", callback_data="bots"),
+                 InlineKeyboardButton("🏠 Home", callback_data="dashboard")]
+            ]))
     except Exception:
         shutil.rmtree(dest, ignore_errors=True)
         raise
 
-async def github(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not admin(update): return await denied(update)
-    if not context.args: return await update.message.reply_text("Usage: /github https://github.com/owner/repo")
-    url = context.args[0]
+async def import_repo(update, context, url):
     u = urlparse(url)
     if u.scheme != "https" or u.netloc.lower() != "github.com" or not re.fullmatch(r"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?", u.path):
-        return await update.message.reply_text("Only standard public GitHub repository URLs are accepted.")
+        await update.effective_message.reply_text("Only standard public GitHub repository URLs are accepted.")
+        return
     bot_id = str(max([int(p.name) for p in all_bots()] + [0]) + 1)
     dest = botdir(bot_id); dest.mkdir(parents=True)
     try:
@@ -90,73 +108,175 @@ async def github(update: Update, context: ContextTypes.DEFAULT_TYPE):
             stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
         out,_ = await asyncio.wait_for(proc.communicate(), timeout=90)
         if proc.returncode or not (dest/"bot.py").is_file():
-            raise RuntimeError(out.decode(errors="replace")[-1200:] or "Repository must contain bot.py at its root.")
-        await update.message.reply_text(f"Imported repository as ID {bot_id}. Review its code before /startbot {bot_id}.")
+            raise RuntimeError(out.decode(errors="replace")[-1000:] or "Repository must contain bot.py at its root.")
+        await update.effective_message.reply_text(
+            f"✅ Imported as **Bot #{bot_id}**. Review its code before starting.",
+            parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("▶️ Start bot", callback_data=f"act:start:{bot_id}")],
+                [InlineKeyboardButton("📦 My Bots", callback_data="bots"),
+                 InlineKeyboardButton("🏠 Home", callback_data="dashboard")]
+            ]))
     except Exception as e:
         shutil.rmtree(dest, ignore_errors=True)
-        await update.message.reply_text(f"Import failed: {str(e)[:1000]}")
+        await update.effective_message.reply_text(f"Import failed: {str(e)[:900]}")
+
+async def github(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not admin(update): return await denied(update)
+    if not context.args:
+        context.user_data["awaiting_github"] = True
+        return await update.effective_message.reply_text("🔗 Send the public GitHub repository URL. It must contain bot.py at its root.")
+    await import_repo(update, context, context.args[0])
 
 async def bots(update, context):
     if not admin(update): return await denied(update)
-    rows = [f"{p.name}: {'RUNNING' if process_alive(p.name) else 'STOPPED'}" for p in all_bots()]
-    await update.message.reply_text("\n".join(rows) if rows else "No scripts saved.")
+    await send_bots(update.effective_message)
 
-async def startbot(update, context):
-    if not admin(update): return await denied(update)
-    if not context.args or not context.args[0].isdigit(): return await update.message.reply_text("Usage: /startbot ID")
-    bid=context.args[0]; folder=botdir(bid); script=folder/"bot.py"
-    if not script.is_file(): return await update.message.reply_text("Script not found.")
-    if process_alive(bid): return await update.message.reply_text("Already running.")
+async def send_bots(message, edit=False):
+    items = all_bots()
+    if not items:
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("📤 Upload Python", callback_data="upload")],
+                                       [InlineKeyboardButton("🏠 Home", callback_data="dashboard")]])
+        text = "📦 **Your Bots**\n\nNo scripts saved yet. Upload a trusted .py file or import a repository."
+    else:
+        rows=[]
+        for p in items:
+            bid=p.name
+            state="🟢 Running" if process_alive(bid) else "⚪ Stopped"
+            rows.append([InlineKeyboardButton(f"Bot #{bid} · {state}", callback_data=f"noop:{bid}")])
+            rows.append([
+                InlineKeyboardButton("▶️ Start" if not process_alive(bid) else "⏹ Stop",
+                    callback_data=f"act:{'start' if not process_alive(bid) else 'stop'}:{bid}"),
+                InlineKeyboardButton("🔄 Restart", callback_data=f"act:restart:{bid}"),
+                InlineKeyboardButton("📄 Logs", callback_data=f"act:logs:{bid}")
+            ])
+            rows.append([InlineKeyboardButton("🗑 Delete", callback_data=f"confirmdelete:{bid}")])
+        rows.append([InlineKeyboardButton("🔄 Refresh", callback_data="bots"),
+                     InlineKeyboardButton("🏠 Home", callback_data="dashboard")])
+        markup=InlineKeyboardMarkup(rows)
+        text=f"📦 **Your Bots** · {len(items)} saved\nTap a bot action to manage it."
+    if edit: await message.edit_text(text, reply_markup=markup, parse_mode="Markdown")
+    else: await message.reply_text(text, reply_markup=markup, parse_mode="Markdown")
+
+async def start_script(message, bid):
+    folder=botdir(bid); script=folder/"bot.py"
+    if not script.is_file(): return await message.reply_text("❌ Script not found.")
+    if process_alive(bid): return await message.reply_text("ℹ️ Already running.")
     if sum(1 for k in PROCS if process_alive(k)) >= MAX_PROCS:
-        return await update.message.reply_text("Running bot limit reached.")
-    logpath=folder/"bot.log"
+        return await message.reply_text("⚠️ Running bot limit reached.")
+    fh=open(folder/"bot.log","ab",buffering=0)
     try:
-        fh=open(logpath,"ab",buffering=0)
-        # No shell is used. This is NOT a security sandbox: code has manager-user permissions.
         p=subprocess.Popen([sys.executable,"-u",str(script)],cwd=str(folder),
-            stdin=subprocess.DEVNULL,stdout=fh,stderr=subprocess.STDOUT,
-            start_new_session=True,close_fds=True)
+            stdin=subprocess.DEVNULL,stdout=fh,stderr=subprocess.STDOUT,start_new_session=True,close_fds=True)
         PROCS[bid]=p
-        await update.message.reply_text(f"Started script {bid}; PID {p.pid}.")
+        await message.reply_text(f"🟢 Bot #{bid} started · PID {p.pid}")
     except Exception as e:
-        await update.message.reply_text(f"Start failed: {str(e)[:800]}")
+        fh.close()
+        await message.reply_text(f"❌ Start failed: {str(e)[:700]}")
 
-async def stopbot(update, context):
-    if not admin(update): return await denied(update)
-    if not context.args or not context.args[0].isdigit(): return await update.message.reply_text("Usage: /stopbot ID")
-    bid=context.args[0]; p=PROCS.get(bid)
-    if not p or p.poll() is not None: return await update.message.reply_text("Not running in this manager session.")
+async def stop_script(message, bid):
+    p=PROCS.get(bid)
+    if not p or p.poll() is not None:
+        return await message.reply_text("ℹ️ Not running in this manager session.")
     try:
         os.killpg(p.pid, signal.SIGTERM)
         try: await asyncio.to_thread(p.wait, 8)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
-        await update.message.reply_text(f"Stopped script {bid}.")
-    except Exception as e: await update.message.reply_text(f"Stop failed: {e}")
+        except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL)
+        await message.reply_text(f"⏹ Bot #{bid} stopped.")
+    except Exception as e: await message.reply_text(f"❌ Stop failed: {e}")
+
+async def action(update, context):
+    q=update.callback_query
+    if not admin(update): return await q.answer("Not authorized.", show_alert=True)
+    await q.answer()
+    data=q.data.split(":")
+    if data[0]=="noop": return
+    if data[0]=="confirmdelete":
+        bid=data[1]
+        return await q.message.reply_text(f"Delete Bot #{bid} and its files?",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Yes, delete",callback_data=f"act:delete:{bid}"),
+                                                InlineKeyboardButton("Cancel",callback_data="bots")]]))
+    if data[0]!="act" or len(data)!=3: return
+    verb,bid=data[1],data[2]
+    if not bid.isdigit(): return
+    if verb=="start": await start_script(q.message,bid)
+    elif verb=="stop": await stop_script(q.message,bid)
+    elif verb=="restart":
+        await stop_script(q.message,bid)
+        await start_script(q.message,bid)
+    elif verb=="logs":
+        path=botdir(bid)/"bot.log"
+        if not path.exists(): await q.message.reply_text("No log file.")
+        else: await q.message.reply_text(path.read_bytes()[-3000:].decode(errors="replace") or "(empty log)")
+    elif verb=="delete":
+        p=PROCS.get(bid)
+        if p and p.poll() is None:
+            try: os.killpg(p.pid,signal.SIGTERM)
+            except ProcessLookupError: pass
+        shutil.rmtree(botdir(bid),ignore_errors=True); PROCS.pop(bid,None)
+        await q.message.reply_text(f"🗑 Bot #{bid} deleted.")
+    await send_bots(q.message)
+
+async def menu_callback(update, context):
+    q=update.callback_query
+    if not admin(update): return await q.answer("Not authorized.",show_alert=True)
+    await q.answer()
+    if q.data=="dashboard": await show_home(q.message,edit=True)
+    elif q.data=="bots": await send_bots(q.message,edit=True)
+    elif q.data=="upload":
+        await q.message.reply_text("📤 Send your trusted Python script as a **.py document**.",parse_mode="Markdown")
+    elif q.data=="github":
+        context.user_data["awaiting_github"]=True
+        await q.message.reply_text("🔗 Send the public GitHub repository URL. It must contain bot.py at its root.")
+    elif q.data=="help":
+        await q.message.reply_text(
+            "❔ **BotHost Help**\n\n• Upload a .py document\n• Import a public GitHub repo containing bot.py\n"
+            "• Open My Bots to start, stop, restart, view logs or delete scripts\n"
+            "• /start returns to the dashboard\n\n"
+            "🔒 Admin-only personal runner. Scripts run with the manager account's OS permissions. Only run code you trust.",
+            parse_mode="Markdown",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🏠 Home",callback_data="dashboard")]]))
+    elif q.data=="noop": pass
+
+async def text_input(update, context):
+    if not admin(update): return await denied(update)
+    if context.user_data.pop("awaiting_github",False):
+        await import_repo(update,context,update.effective_message.text.strip())
+    else:
+        await update.effective_message.reply_text("Use the dashboard buttons below or /start.",
+            reply_markup=home_keyboard())
+
+async def startbot(update, context):
+    if not admin(update): return await denied(update)
+    if not context.args or not context.args[0].isdigit(): return await update.effective_message.reply_text("Usage: /startbot ID")
+    await start_script(update.effective_message,context.args[0])
+
+async def stopbot(update, context):
+    if not admin(update): return await denied(update)
+    if not context.args or not context.args[0].isdigit(): return await update.effective_message.reply_text("Usage: /stopbot ID")
+    await stop_script(update.effective_message,context.args[0])
 
 async def restartbot(update, context):
     if not admin(update): return await denied(update)
-    await stopbot(update, context)
-    await startbot(update, context)
+    if not context.args or not context.args[0].isdigit(): return await update.effective_message.reply_text("Usage: /restartbot ID")
+    bid=context.args[0]
+    await stop_script(update.effective_message,bid)
+    await start_script(update.effective_message,bid)
 
 async def logs(update, context):
     if not admin(update): return await denied(update)
-    if not context.args or not context.args[0].isdigit(): return await update.message.reply_text("Usage: /logs ID")
+    if not context.args or not context.args[0].isdigit(): return await update.effective_message.reply_text("Usage: /logs ID")
     path=botdir(context.args[0])/"bot.log"
-    if not path.exists(): return await update.message.reply_text("No log file.")
-    data=path.read_bytes()[-3000:].decode(errors="replace")
-    await update.message.reply_text(data or "(empty log)")
+    if not path.exists(): return await update.effective_message.reply_text("No log file.")
+    await update.effective_message.reply_text(path.read_bytes()[-3000:].decode(errors="replace") or "(empty log)")
 
 async def deletebot(update, context):
     if not admin(update): return await denied(update)
-    if not context.args or not context.args[0].isdigit(): return await update.message.reply_text("Usage: /deletebot ID")
+    if not context.args or not context.args[0].isdigit(): return await update.effective_message.reply_text("Usage: /deletebot ID")
     bid=context.args[0]; p=PROCS.get(bid)
     if p and p.poll() is None:
-        try: os.killpg(p.pid, signal.SIGTERM)
+        try: os.killpg(p.pid,signal.SIGTERM)
         except ProcessLookupError: pass
-    shutil.rmtree(botdir(bid), ignore_errors=True)
-    PROCS.pop(bid,None)
-    await update.message.reply_text(f"Deleted script {bid}.")
+    shutil.rmtree(botdir(bid),ignore_errors=True); PROCS.pop(bid,None)
+    await update.effective_message.reply_text(f"Deleted script {bid}.")
 
 def main():
     app=Application.builder().token(TOKEN).build()
@@ -168,7 +288,10 @@ def main():
     app.add_handler(CommandHandler("restartbot",restartbot))
     app.add_handler(CommandHandler("logs",logs))
     app.add_handler(CommandHandler("deletebot",deletebot))
+    app.add_handler(CallbackQueryHandler(menu_callback,pattern="^(dashboard|bots|upload|github|help|noop)$"))
+    app.add_handler(CallbackQueryHandler(action,pattern="^(act|confirmdelete):"))
     app.add_handler(MessageHandler(filters.Document.ALL,upload))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,text_input))
     LOG.info("BotHost personal runner started; Docker is not used.")
     asyncio.set_event_loop(asyncio.new_event_loop())
     app.run_polling()
