@@ -4,7 +4,7 @@
 WARNING: Uploaded Python programs execute with the same OS permissions as this
 manager. Use only scripts you personally trust. This is NOT public multi-user hosting.
 """
-import asyncio, logging, os, re, shutil, signal, subprocess, sys
+import asyncio, logging, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 from urllib.parse import urlparse
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
@@ -17,6 +17,7 @@ APPS = ROOT / "apps"
 MAX_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", "262144"))
 MAX_PROCS = int(os.getenv("MAX_RUNNING_BOTS", "3"))
 PROCS = {}
+STARTED_AT = time.time()
 LOG = logging.getLogger("bothost")
 if not TOKEN:
     raise SystemExit("Set TELEGRAM_BOT_TOKEN.")
@@ -142,6 +143,38 @@ async def github(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await update.effective_message.reply_text("🔗 Send the public GitHub repository URL. It must contain bot.py at its root.")
     await import_repo(update, context, context.args[0])
 
+
+async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not admin(update):
+        return await denied(update)
+    items = all_bots()
+    running = sum(process_alive(p.name) for p in items)
+    stopped = len(items) - running
+    disk = shutil.disk_usage(ROOT)
+    uptime = int(time.time() - STARTED_AT)
+    hours, rem = divmod(uptime, 3600)
+    minutes, seconds = divmod(rem, 60)
+    text = (
+        "🛡️ **BotHost Admin Panel**\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
+        f"📦 Saved bots: {len(items)}\\n"
+        f"🟢 Running: {running}\\n"
+        f"⚪ Stopped: {stopped}\\n"
+        f"⚙️ Running limit: {MAX_PROCS}\\n"
+        f"📏 Upload limit: {MAX_BYTES // 1024} KB\\n"
+        f"💾 Free storage: {disk.free // (1024 * 1024)} MB\\n"
+        f"🐍 Python: {sys.version.split()[0]}\\n"
+        f"⏱️ Manager uptime: {hours}h {minutes}m {seconds}s\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "Admin access is restricted to configured ADMIN_IDS."
+    )
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📦 Manage Bots", callback_data="bots"),
+         InlineKeyboardButton("🔄 Refresh", callback_data="adminpanel")],
+        [InlineKeyboardButton("🏠 Home", callback_data="dashboard")]
+    ])
+    await update.effective_message.reply_text(text, parse_mode="Markdown", reply_markup=markup)
+
 async def bots(update, context):
     if not admin(update): return await denied(update)
     await send_bots(update.effective_message)
@@ -242,7 +275,7 @@ async def menu_callback(update, context):
     elif q.data=="github":
         context.user_data["awaiting_github"]=True
         await q.message.reply_text("🔗 Send the public GitHub repository URL. It must contain bot.py at its root.")
-    elif q.data=="help":
+    elif q.data=="adminpanel":\n        await admin_panel(update, context)\n    elif q.data=="help":
         await q.message.reply_text(
             "❔ **BotHost Help**\n\n• Upload a .py document\n• Import a public GitHub repo containing bot.py\n"
             "• Open My Bots to start, stop, restart, view logs or delete scripts\n"
@@ -332,13 +365,13 @@ def main():
     app.add_handler(CommandHandler("id",whoami))
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("github",github))
-    app.add_handler(CommandHandler("bots",bots))
+    app.add_handler(CommandHandler("bots",bots))\n    app.add_handler(CommandHandler("admin",admin_panel))
     app.add_handler(CommandHandler("startbot",startbot))
     app.add_handler(CommandHandler("stopbot",stopbot))
     app.add_handler(CommandHandler("restartbot",restartbot))
     app.add_handler(CommandHandler("logs",logs))
     app.add_handler(CommandHandler("deletebot",deletebot))
-    app.add_handler(CallbackQueryHandler(menu_callback,pattern="^(dashboard|bots|upload|github|help|noop(?::[0-9]+)?)$"))
+    app.add_handler(CallbackQueryHandler(menu_callback,pattern="^(dashboard|bots|upload|github|help|adminpanel|noop(?::[0-9]+)?)$"))
     app.add_handler(CallbackQueryHandler(action,pattern="^(act|confirmdelete):"))
     app.add_handler(MessageHandler(filters.Document.ALL,upload))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,text_input))
