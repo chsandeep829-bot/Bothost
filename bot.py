@@ -400,7 +400,7 @@ async def text_input(update, context):
             "• My Bots lets you start, stop, restart, view logs and delete scripts\n\n"
             "🔒 Admin-only personal runner. Scripts execute with this device account's permissions. "
             "Only run code you trust.\n\n"
-            "Support: {SUPPORT_USERNAME}",
+            f"Support: {SUPPORT_USERNAME}",
             reply_markup=home_keyboard()
         )
     elif value == "🆘 Support":
