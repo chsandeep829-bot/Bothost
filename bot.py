@@ -288,7 +288,7 @@ def main():
     app.add_handler(CommandHandler("restartbot",restartbot))
     app.add_handler(CommandHandler("logs",logs))
     app.add_handler(CommandHandler("deletebot",deletebot))
-    app.add_handler(CallbackQueryHandler(menu_callback,pattern="^(dashboard|bots|upload|github|help|noop)$"))
+    app.add_handler(CallbackQueryHandler(menu_callback,pattern="^(dashboard|bots|upload|github|help|noop(?::[0-9]+)?)$"))
     app.add_handler(CallbackQueryHandler(action,pattern="^(act|confirmdelete):"))
     app.add_handler(MessageHandler(filters.Document.ALL,upload))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,text_input))
