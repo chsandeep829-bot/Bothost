@@ -161,10 +161,9 @@ async def show_home(message, edit=False):
         f"🤖 Connected bot: @{BOT_USERNAME}\n"
         f"💬 Support: {SUPPORT_USERNAME}"
     )
-    if edit:
-        await message.edit_text(text, reply_markup=home_keyboard())
-    else:
-        await message.reply_text(text, reply_markup=home_keyboard())
+    # Telegram cannot attach a ReplyKeyboardMarkup to editMessageText.
+    # Send a fresh dashboard message so the Home button always works.
+    await message.reply_text(text, reply_markup=home_keyboard())
 
 
 async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -314,15 +313,34 @@ async def start_script(message, bid):
     if process_alive(bid): return await message.reply_text("ℹ️ Already running.")
     if sum(1 for k in PROCS if process_alive(k)) >= MAX_PROCS:
         return await message.reply_text("⚠️ Running bot limit reached.")
-    fh=open(folder/"bot.log","ab",buffering=0)
+    fh = open(folder / "bot.log", "ab", buffering=0)
     try:
-        p=subprocess.Popen([sys.executable,"-u",str(script)],cwd=str(folder),
-            stdin=subprocess.DEVNULL,stdout=fh,stderr=subprocess.STDOUT,start_new_session=True,close_fds=True)
-        PROCS[bid]=p
-        await message.reply_text(f"🟢 Bot #{bid} started · PID {p.pid}")
+        p = subprocess.Popen(
+            [sys.executable, "-u", str(script)],
+            cwd=str(folder),
+            stdin=subprocess.DEVNULL,
+            stdout=fh,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+        PROCS[bid] = p
     except Exception as e:
-        fh.close()
         await message.reply_text(f"❌ Start failed: {str(e)[:700]}")
+        return
+    finally:
+        fh.close()
+
+    # Detect immediate startup failures instead of reporting a false success.
+    await asyncio.sleep(0.7)
+    if p.poll() is not None:
+        tail = (folder / "bot.log").read_bytes()[-1800:].decode(errors="replace")
+        await message.reply_text(
+            f"❌ Bot #{bid} exited during startup (exit code {p.returncode}).\n\n"
+            f"Latest log output:\n{tail or '(no output)'}"
+        )
+        return
+    await message.reply_text(f"🟢 Bot #{bid} started · PID {p.pid}")
 
 async def stop_script(message, bid):
     p=PROCS.get(bid)
@@ -330,10 +348,16 @@ async def stop_script(message, bid):
         return await message.reply_text("ℹ️ Not running in this manager session.")
     try:
         os.killpg(p.pid, signal.SIGTERM)
-        try: await asyncio.to_thread(p.wait, 8)
-        except subprocess.TimeoutExpired: os.killpg(p.pid, signal.SIGKILL)
+        try:
+            await asyncio.to_thread(p.wait, 8)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            await asyncio.to_thread(p.wait, 3)
         await message.reply_text(f"⏹ Bot #{bid} stopped.")
-    except Exception as e: await message.reply_text(f"❌ Stop failed: {e}")
+    except ProcessLookupError:
+        await message.reply_text(f"ℹ️ Bot #{bid} had already stopped.")
+    except Exception as e:
+        await message.reply_text(f"❌ Stop failed: {e}")
 
 async def action(update, context):
     q=update.callback_query
@@ -342,13 +366,19 @@ async def action(update, context):
     data=q.data.split(":")
     if data[0]=="noop": return
     if data[0]=="confirmdelete":
+        if len(data) != 2 or not data[1].isdigit():
+            return await q.message.reply_text("Invalid bot ID.")
         bid=data[1]
+        if not botdir(bid).is_dir():
+            return await q.message.reply_text("That bot no longer exists.")
         return await q.message.reply_text(f"Delete Bot #{bid} and its files?",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Yes, delete",callback_data=f"act:delete:{bid}"),
                                                 InlineKeyboardButton("Cancel",callback_data="bots")]]))
     if data[0]!="act" or len(data)!=3: return
     verb,bid=data[1],data[2]
     if not bid.isdigit(): return
+    if not botdir(bid).is_dir():
+        return await q.message.reply_text("❌ Bot not found. Refresh My Bots.")
     if verb=="start": await start_script(q.message,bid)
     elif verb=="stop": await stop_script(q.message,bid)
     elif verb=="restart":
@@ -361,9 +391,16 @@ async def action(update, context):
     elif verb=="delete":
         p=PROCS.get(bid)
         if p and p.poll() is None:
-            try: os.killpg(p.pid,signal.SIGTERM)
-            except ProcessLookupError: pass
-        shutil.rmtree(botdir(bid),ignore_errors=True); PROCS.pop(bid,None)
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    await asyncio.to_thread(p.wait, 5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        shutil.rmtree(botdir(bid), ignore_errors=True)
+        PROCS.pop(bid, None)
         await q.message.reply_text(f"🗑 Bot #{bid} deleted.")
     await send_bots(q.message)
 
