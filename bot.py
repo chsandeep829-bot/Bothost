@@ -155,17 +155,17 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     hours, rem = divmod(uptime, 3600)
     minutes, seconds = divmod(rem, 60)
     text = (
-        "🛡️ **BotHost Admin Panel**\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
-        f"📦 Saved bots: {len(items)}\\n"
-        f"🟢 Running: {running}\\n"
-        f"⚪ Stopped: {stopped}\\n"
-        f"⚙️ Running limit: {MAX_PROCS}\\n"
-        f"📏 Upload limit: {MAX_BYTES // 1024} KB\\n"
-        f"💾 Free storage: {disk.free // (1024 * 1024)} MB\\n"
-        f"🐍 Python: {sys.version.split()[0]}\\n"
-        f"⏱️ Manager uptime: {hours}h {minutes}m {seconds}s\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "🛡️ **BotHost Admin Panel**\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"📦 Saved bots: {len(items)}\n"
+        f"🟢 Running: {running}\n"
+        f"⚪ Stopped: {stopped}\n"
+        f"⚙️ Running limit: {MAX_PROCS}\n"
+        f"📏 Upload limit: {MAX_BYTES // 1024} KB\n"
+        f"💾 Free storage: {disk.free // (1024 * 1024)} MB\n"
+        f"🐍 Python: {sys.version.split()[0]}\n"
+        f"⏱️ Manager uptime: {hours}h {minutes}m {seconds}s\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
         "Admin access is restricted to configured ADMIN_IDS."
     )
     markup = InlineKeyboardMarkup([
