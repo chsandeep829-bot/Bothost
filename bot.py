@@ -573,6 +573,19 @@ async def verify_bot_identity(app):
     BOT_USERNAME = me.username or str(me.id)
     LOG.info("Telegram token valid. Connected bot: @%s (ID: %s)", BOT_USERNAME, me.id)
 
+async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Route every inline-button callback through one handler."""
+    q = update.callback_query
+    if not q:
+        return
+    data = q.data or ""
+    LOG.info("Inline callback received: %s from user %s",
+             data, update.effective_user.id if update.effective_user else "unknown")
+    if data.startswith(("act:", "confirmdelete:")):
+        return await action(update, context)
+    return await menu_callback(update, context)
+
+
 def main():
     app=Application.builder().token(TOKEN).post_init(verify_bot_identity).build()
     app.add_handler(CommandHandler("id",whoami))
@@ -585,8 +598,8 @@ def main():
     app.add_handler(CommandHandler("restartbot",restartbot))
     app.add_handler(CommandHandler("logs",logs))
     app.add_handler(CommandHandler("deletebot",deletebot))
-    app.add_handler(CallbackQueryHandler(menu_callback,pattern="^(dashboard|bots|upload|github|help|adminpanel|noop(?::[0-9]+)?)$"))
-    app.add_handler(CallbackQueryHandler(action,pattern="^(act|confirmdelete):"))
+    # One callback router avoids pattern/group mismatches between button families.
+    app.add_handler(CallbackQueryHandler(callback_router))
     app.add_handler(MessageHandler(filters.Document.ALL,upload))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,text_input))
     app.add_error_handler(on_error)
