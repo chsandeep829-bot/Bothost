@@ -170,6 +170,7 @@ def main():
     app.add_handler(CommandHandler("deletebot",deletebot))
     app.add_handler(MessageHandler(filters.Document.ALL,upload))
     LOG.info("BotHost personal runner started; Docker is not used.")
+    asyncio.set_event_loop(asyncio.new_event_loop())
     app.run_polling()
 
 if __name__=="__main__":
