@@ -65,6 +65,18 @@ async def show_home(message, edit=False):
     else:
         await message.reply_text(text, reply_markup=home_keyboard(), parse_mode="Markdown")
 
+
+async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if user:
+        await update.effective_message.reply_text(
+            f"Your Telegram user ID: {user.id}\\n"
+            "Set ADMIN_IDS to this number in Termux, then restart BotHost."
+        )
+
+async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
+    LOG.exception("Telegram update handler failed", exc_info=context.error)
+
 async def denied(update):
     await update.effective_message.reply_text("🔒 Admin-only personal runner. Your account is not authorized.")
 
@@ -280,7 +292,7 @@ async def deletebot(update, context):
 
 def main():
     app=Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start",start))
+    app.add_handler(CommandHandler("id",whoami))\n    app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("github",github))
     app.add_handler(CommandHandler("bots",bots))
     app.add_handler(CommandHandler("startbot",startbot))
@@ -291,8 +303,8 @@ def main():
     app.add_handler(CallbackQueryHandler(menu_callback,pattern="^(dashboard|bots|upload|github|help|noop(?::[0-9]+)?)$"))
     app.add_handler(CallbackQueryHandler(action,pattern="^(act|confirmdelete):"))
     app.add_handler(MessageHandler(filters.Document.ALL,upload))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,text_input))
-    LOG.info("BotHost personal runner started; Docker is not used.")
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,text_input))\n    app.add_error_handler(on_error)
+    LOG.info("BotHost starting. Admin IDs configured: %s. Docker is not used.", len(ADMINS))
     asyncio.set_event_loop(asyncio.new_event_loop())
     app.run_polling()
 
