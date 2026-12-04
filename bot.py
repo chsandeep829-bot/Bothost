@@ -161,7 +161,10 @@ async def show_home(message, edit=False):
         f"🤖 Connected bot: @{BOT_USERNAME}\n"
         f"💬 Support: {SUPPORT_USERNAME}"
     )
-    await message.reply_text(text, reply_markup=home_keyboard())
+    if edit:
+        await message.edit_text(text, reply_markup=home_keyboard())
+    else:
+        await message.reply_text(text, reply_markup=home_keyboard())
 
 
 async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -419,7 +422,7 @@ async def text_input(update, context):
         )
     elif value == "🆘 Support":
         await update.effective_message.reply_text(
-            "🆘 BotHost Support\nContact: @MEGHABHAILODDER",
+            f"🆘 BotHost Support\nContact: {SUPPORT_USERNAME}",
             reply_markup=home_keyboard()
         )
     else:
