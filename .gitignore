@@ -1,0 +1,1 @@
+# Local secrets and runtime data\nbothost-config.json\nbothost-data/\n__pycache__/\n*.py[cod]\n.env\n
