@@ -31,7 +31,7 @@ def load_settings():
             raise SystemExit(
                 "First-run setup needs an interactive Termux terminal. Run: python bot.py"
             )
-        print("\\n🚀 BotHost first-time setup")
+        print("\n🚀 BotHost first-time setup")
         print("Settings are saved locally in bothost-config.json (never upload this file).")
         if not token:
             while not token:
@@ -95,7 +95,7 @@ def load_settings():
             CONFIG_FILE.chmod(0o600)
         except OSError:
             pass
-        print(f"\\n✅ Settings saved to {CONFIG_FILE}")
+        print(f"\n✅ Settings saved to {CONFIG_FILE}")
     return settings
 
 SETTINGS = load_settings()
@@ -401,9 +401,9 @@ async def action(update, context):
         await start_script(q.message,bid)
     elif verb=="env":
         await q.message.reply_text(
-            f"🔐 Secrets for Bot #{bid} are managed locally on your Termux device.\\n"
-            f"Run: python env_manager.py {bid} set KEY_NAME\\n"
-            f"List variable names: python env_manager.py {bid} list\\n"
+            f"🔐 Secrets for Bot #{bid} are managed locally on your Termux device.\n"
+            f"Run: python env_manager.py {bid} set KEY_NAME\n"
+            f"List variable names: python env_manager.py {bid} list\n"
             "Values are hidden while entering and are never displayed. Restart the bot after changing secrets."
         )
     elif verb=="logs":
