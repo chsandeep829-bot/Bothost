@@ -316,6 +316,9 @@ async def start_script(message, bid):
         return await message.reply_text("⚠️ Running bot limit reached.")
     # Per-bot secrets are loaded from a local JSON file and never printed to chat/logs.
     env = os.environ.copy()
+    # Never pass the manager's Telegram token or admin list to hosted scripts.
+    env.pop("TELEGRAM_BOT_TOKEN", None)
+    env.pop("ADMIN_IDS", None)
     secret_file = folder / ".bot-env.json"
     if secret_file.exists():
         try:
