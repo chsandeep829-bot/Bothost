@@ -81,9 +81,14 @@ def load_settings():
 
     max_procs = ask_number("MAX_RUNNING_BOTS", "max_running_bots", "Maximum running bots", 3)
     max_bytes_kb = ask_number("MAX_UPLOAD_KB", "max_upload_kb", "Maximum upload size in KB", 256)
+    auto_start = bool(settings.get("auto_start_uploads", False))
+    if sys.stdin.isatty() and "auto_start_uploads" not in settings:
+        answer = input("Automatically start uploaded Python files after upload? (y/N): ").strip().lower()
+        auto_start = answer in ("y", "yes")
     settings.update({"telegram_bot_token": token, "admin_ids": admin_ids,
                      "data_folder": data_folder, "max_running_bots": max_procs,
-                     "max_upload_kb": max_bytes_kb, "support_username": support})
+                     "max_upload_kb": max_bytes_kb, "support_username": support,
+                     "auto_start_uploads": auto_start})
     if not os.getenv("TELEGRAM_BOT_TOKEN") or not os.getenv("ADMIN_IDS"):
         CONFIG_FILE.write_text(json.dumps(settings, indent=2), encoding="utf-8")
         try:
@@ -102,6 +107,8 @@ APPS = ROOT / "apps"
 MAX_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(int(SETTINGS.get("max_upload_kb", 256)) * 1024)))
 MAX_PROCS = int(os.getenv("MAX_RUNNING_BOTS", str(SETTINGS.get("max_running_bots", 3))))
 SUPPORT_USERNAME = os.getenv("BOTHOST_SUPPORT") or SETTINGS.get("support_username", "@MEGHABHAILODDER")
+AUTO_START_UPLOADS = os.getenv("AUTO_START_UPLOADS", str(SETTINGS.get("auto_start_uploads", False))).lower() in ("1", "true", "yes", "y")
+BOT_USERNAME = "checking…"
 PROCS = {}
 STARTED_AT = time.time()
 LOG = logging.getLogger("bothost")
@@ -151,6 +158,7 @@ async def show_home(message, edit=False):
         f"🟢 Running bots: {sum(process_alive(p.name) for p in all_bots())}\n"
         f"⚙️ Concurrent bot limit: {MAX_PROCS}\n\n"
         "Use the keyboard below to manage your bots.\n\n"
+        f"🤖 Connected bot: @{BOT_USERNAME}",
         f"💬 Support: {SUPPORT_USERNAME}"
     )
     await message.reply_text(text, reply_markup=home_keyboard())
@@ -188,12 +196,17 @@ async def upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await f.download_to_drive(custom_path=str(dest / "bot.py"))
         (dest / "bot.log").touch()
         await update.effective_message.reply_text(
-            f"✅ Saved as **Bot #{bot_id}**. Review the code, then manage it from My Bots.",
+            f"✅ Saved as **Bot #{bot_id}**.",
             parse_mode="Markdown", reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("▶️ Start bot", callback_data=f"act:start:{bot_id}")],
                 [InlineKeyboardButton("📦 My Bots", callback_data="bots"),
                  InlineKeyboardButton("🏠 Home", callback_data="dashboard")]
             ]))
+        if AUTO_START_UPLOADS:
+            await update.effective_message.reply_text(
+                "⚠️ Auto-start is enabled. Only run code you personally trust."
+            )
+            await start_script(update.effective_message, bot_id)
     except Exception:
         shutil.rmtree(dest, ignore_errors=True)
         raise
@@ -243,6 +256,7 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
         "🛡️ **BotHost Admin Panel**\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
+        f"🤖 Bot account: @{BOT_USERNAME}\n"
         f"📦 Saved bots: {len(items)}\n"
         f"🟢 Running: {running}\n"
         f"⚪ Stopped: {stopped}\n"
@@ -448,8 +462,15 @@ async def deletebot(update, context):
     shutil.rmtree(botdir(bid),ignore_errors=True); PROCS.pop(bid,None)
     await update.effective_message.reply_text(f"Deleted script {bid}.")
 
+async def verify_bot_identity(app):
+    """Validate the token with Telegram and record the connected bot identity."""
+    global BOT_USERNAME
+    me = await app.bot.get_me()
+    BOT_USERNAME = me.username or str(me.id)
+    LOG.info("Telegram token valid. Connected bot: @%s (ID: %s)", BOT_USERNAME, me.id)
+
 def main():
-    app=Application.builder().token(TOKEN).build()
+    app=Application.builder().token(TOKEN).post_init(verify_bot_identity).build()
     app.add_handler(CommandHandler("id",whoami))
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("github",github))
@@ -465,7 +486,7 @@ def main():
     app.add_handler(MessageHandler(filters.Document.ALL,upload))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,text_input))
     app.add_error_handler(on_error)
-    LOG.info("BotHost starting. Admin IDs configured: %s. Docker is not used.", len(ADMINS))
+    LOG.info("BotHost starting. Admin IDs configured: %s. Auto-start uploads: %s. Docker is not used.", len(ADMINS), AUTO_START_UPLOADS)
     asyncio.set_event_loop(asyncio.new_event_loop())
     app.run_polling()
 
