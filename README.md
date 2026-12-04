@@ -29,15 +29,17 @@ export ADMIN_IDS="YOUR_TELEGRAM_USER_ID"
 python bot.py
 ```
 
-## Commands
+## Telegram dashboard
 
-- `/start` — instructions
-- Send a trusted `.py` file — save it
-- `/github https://github.com/owner/repo` — import public repository with root `bot.py`
-- `/bots` — list scripts
-- `/startbot ID`, `/stopbot ID`, `/restartbot ID`
-- `/logs ID`
-- `/deletebot ID`
+Send `/start` to open the interactive dashboard. Use the inline buttons to:
+
+- Upload a trusted `.py` file
+- Import a public GitHub repository containing root `bot.py`
+- View saved bots and their running/stopped status
+- Start, stop, restart, view recent logs, and delete scripts
+- Open Help and return to the dashboard
+
+The original commands remain available: `/github URL`, `/bots`, `/startbot ID`, `/stopbot ID`, `/restartbot ID`, `/logs ID`, and `/deletebot ID`.
 
 Data is stored in `./bothost-data` by default. Set `BOTHOST_DATA` to change it.
 
