@@ -158,7 +158,7 @@ async def show_home(message, edit=False):
         f"🟢 Running bots: {sum(process_alive(p.name) for p in all_bots())}\n"
         f"⚙️ Concurrent bot limit: {MAX_PROCS}\n\n"
         "Use the keyboard below to manage your bots.\n\n"
-        f"🤖 Connected bot: @{BOT_USERNAME}",
+        f"🤖 Connected bot: @{BOT_USERNAME}\n"
         f"💬 Support: {SUPPORT_USERNAME}"
     )
     await message.reply_text(text, reply_markup=home_keyboard())
@@ -168,7 +168,7 @@ async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if user:
         await update.effective_message.reply_text(
-            f"Your Telegram user ID: {user.id}\\n"
+            f"Your Telegram user ID: {user.id}\n"
             "Set ADMIN_IDS to this number in Termux, then restart BotHost."
         )
 
