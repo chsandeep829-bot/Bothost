@@ -4,23 +4,109 @@
 WARNING: Uploaded Python programs execute with the same OS permissions as this
 manager. Use only scripts you personally trust. This is NOT public multi-user hosting.
 """
-import asyncio, logging, os, re, shutil, signal, subprocess, sys, time
+import asyncio, getpass, json, logging, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 from urllib.parse import urlparse
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 
-TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-ADMINS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
-ROOT = Path(os.getenv("BOTHOST_DATA", "./bothost-data")).resolve()
+CONFIG_FILE = Path(__file__).resolve().with_name("bothost-config.json")
+
+def load_settings():
+    """Load local first-run settings; prompt safely in an interactive terminal."""
+    settings = {}
+    if CONFIG_FILE.exists():
+        try:
+            settings = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            if not isinstance(settings, dict):
+                settings = {}
+        except (OSError, json.JSONDecodeError):
+            print("⚠️ Could not read bothost-config.json; starting setup again.")
+
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or str(settings.get("telegram_bot_token", "")).strip()
+    admin_ids = os.getenv("ADMIN_IDS", "").strip() or str(settings.get("admin_ids", "")).strip()
+
+    if not token or not admin_ids:
+        if not sys.stdin.isatty():
+            raise SystemExit(
+                "First-run setup needs an interactive Termux terminal. Run: python bot.py"
+            )
+        print("\\n🚀 BotHost first-time setup")
+        print("Settings are saved locally in bothost-config.json (never upload this file).")
+        if not token:
+            while not token:
+                token = getpass.getpass("Telegram bot token (input hidden): ").strip()
+                if not token:
+                    print("Token cannot be empty.")
+        if not admin_ids:
+            while not admin_ids:
+                admin_ids = input("Your Telegram numeric admin ID: ").strip()
+                ids = [x.strip() for x in admin_ids.split(",")]
+                if not ids or not all(x.isdigit() for x in ids):
+                    print("Enter numeric Telegram user ID(s), comma-separated.")
+                    admin_ids = ""
+        settings["telegram_bot_token"] = token
+        settings["admin_ids"] = admin_ids
+
+    def ask_number(env_name, key, prompt, default, minimum=1):
+        env_value = os.getenv(env_name)
+        current = env_value if env_value is not None else settings.get(key, default)
+        if sys.stdin.isatty() and key not in settings and env_value is None:
+            while True:
+                raw = input(f"{prompt} [{default}]: ").strip()
+                if not raw:
+                    return default
+                try:
+                    value = int(raw)
+                    if value >= minimum:
+                        settings[key] = value
+                        return value
+                except ValueError:
+                    pass
+                print(f"Enter a whole number >= {minimum}.")
+        try:
+            value = int(current)
+            return value if value >= minimum else default
+        except (TypeError, ValueError):
+            return default
+
+    data_folder = os.getenv("BOTHOST_DATA") or settings.get("data_folder", "./bothost-data")
+    if sys.stdin.isatty() and "data_folder" not in settings and not os.getenv("BOTHOST_DATA"):
+        data_folder = input(f"Bot data folder [{data_folder}]: ").strip() or data_folder
+        settings["data_folder"] = data_folder
+    support = os.getenv("BOTHOST_SUPPORT") or settings.get("support_username", "@MEGHABHAILODDER")
+    if sys.stdin.isatty() and "support_username" not in settings and not os.getenv("BOTHOST_SUPPORT"):
+        support = input(f"Support username [{support}]: ").strip() or support
+        settings["support_username"] = support
+
+    max_procs = ask_number("MAX_RUNNING_BOTS", "max_running_bots", "Maximum running bots", 3)
+    max_bytes_kb = ask_number("MAX_UPLOAD_KB", "max_upload_kb", "Maximum upload size in KB", 256)
+    settings.update({"telegram_bot_token": token, "admin_ids": admin_ids,
+                     "data_folder": data_folder, "max_running_bots": max_procs,
+                     "max_upload_kb": max_bytes_kb, "support_username": support})
+    if not os.getenv("TELEGRAM_BOT_TOKEN") or not os.getenv("ADMIN_IDS"):
+        CONFIG_FILE.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        try:
+            CONFIG_FILE.chmod(0o600)
+        except OSError:
+            pass
+        print(f"\\n✅ Settings saved to {CONFIG_FILE}")
+    return settings
+
+SETTINGS = load_settings()
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or str(SETTINGS.get("telegram_bot_token", "")).strip()
+ADMINS_RAW = os.getenv("ADMIN_IDS", "").strip() or str(SETTINGS.get("admin_ids", ""))
+ADMINS = {int(x.strip()) for x in ADMINS_RAW.split(",") if x.strip().isdigit()}
+ROOT = Path(os.getenv("BOTHOST_DATA") or SETTINGS.get("data_folder", "./bothost-data")).resolve()
 APPS = ROOT / "apps"
-MAX_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", "262144"))
-MAX_PROCS = int(os.getenv("MAX_RUNNING_BOTS", "3"))
+MAX_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(int(SETTINGS.get("max_upload_kb", 256)) * 1024)))
+MAX_PROCS = int(os.getenv("MAX_RUNNING_BOTS", str(SETTINGS.get("max_running_bots", 3))))
+SUPPORT_USERNAME = os.getenv("BOTHOST_SUPPORT") or SETTINGS.get("support_username", "@MEGHABHAILODDER")
 PROCS = {}
 STARTED_AT = time.time()
 LOG = logging.getLogger("bothost")
 if not TOKEN:
-    raise SystemExit("Set TELEGRAM_BOT_TOKEN.")
+    raise SystemExit("Telegram bot token is missing.")
 if not ADMINS:
     raise SystemExit("Set ADMIN_IDS to your own Telegram numeric user ID. Public hosting is disabled.")
 APPS.mkdir(parents=True, exist_ok=True)
@@ -65,7 +151,7 @@ async def show_home(message, edit=False):
         f"🟢 Running bots: {sum(process_alive(p.name) for p in all_bots())}\n"
         f"⚙️ Concurrent bot limit: {MAX_PROCS}\n\n"
         "Use the keyboard below to manage your bots.\n\n"
-        "💬 Support: @MEGHABHAILODDER"
+        "💬 Support: {SUPPORT_USERNAME}"
     )
     await message.reply_text(text, reply_markup=home_keyboard())
 
@@ -314,7 +400,7 @@ async def text_input(update, context):
             "• My Bots lets you start, stop, restart, view logs and delete scripts\n\n"
             "🔒 Admin-only personal runner. Scripts execute with this device account's permissions. "
             "Only run code you trust.\n\n"
-            "Support: @MEGHABHAILODDER",
+            "Support: {SUPPORT_USERNAME}",
             reply_markup=home_keyboard()
         )
     elif value == "🆘 Support":
