@@ -151,7 +151,7 @@ async def show_home(message, edit=False):
         f"🟢 Running bots: {sum(process_alive(p.name) for p in all_bots())}\n"
         f"⚙️ Concurrent bot limit: {MAX_PROCS}\n\n"
         "Use the keyboard below to manage your bots.\n\n"
-        "💬 Support: {SUPPORT_USERNAME}"
+        f"💬 Support: {SUPPORT_USERNAME}"
     )
     await message.reply_text(text, reply_markup=home_keyboard())
 
