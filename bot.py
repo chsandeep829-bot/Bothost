@@ -299,6 +299,7 @@ async def send_bots(message, edit=False):
                 InlineKeyboardButton("🔄 Restart", callback_data=f"act:restart:{bid}"),
                 InlineKeyboardButton("📄 Logs", callback_data=f"act:logs:{bid}")
             ])
+            rows.append([InlineKeyboardButton("🔐 Environment / Secrets", callback_data=f"act:env:{bid}")])
             rows.append([InlineKeyboardButton("🗑 Delete", callback_data=f"confirmdelete:{bid}")])
         rows.append([InlineKeyboardButton("🔄 Refresh", callback_data="bots"),
                      InlineKeyboardButton("🏠 Home", callback_data="dashboard")])
@@ -313,11 +314,25 @@ async def start_script(message, bid):
     if process_alive(bid): return await message.reply_text("ℹ️ Already running.")
     if sum(1 for k in PROCS if process_alive(k)) >= MAX_PROCS:
         return await message.reply_text("⚠️ Running bot limit reached.")
+    # Per-bot secrets are loaded from a local JSON file and never printed to chat/logs.
+    env = os.environ.copy()
+    secret_file = folder / ".bot-env.json"
+    if secret_file.exists():
+        try:
+            secrets = json.loads(secret_file.read_text(encoding="utf-8"))
+            if not isinstance(secrets, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in secrets.items()
+            ):
+                raise ValueError("Secret file must contain string key/value pairs.")
+            env.update(secrets)
+        except Exception as e:
+            return await message.reply_text(f"❌ Could not load this bot's environment secrets: {e}")
     fh = open(folder / "bot.log", "ab", buffering=0)
     try:
         p = subprocess.Popen(
             [sys.executable, "-u", str(script)],
             cwd=str(folder),
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=fh,
             stderr=subprocess.STDOUT,
@@ -384,6 +399,13 @@ async def action(update, context):
     elif verb=="restart":
         await stop_script(q.message,bid)
         await start_script(q.message,bid)
+    elif verb=="env":
+        await q.message.reply_text(
+            f"🔐 Secrets for Bot #{bid} are managed locally on your Termux device.\\n"
+            f"Run: python env_manager.py {bid} set KEY_NAME\\n"
+            f"List variable names: python env_manager.py {bid} list\\n"
+            "Values are hidden while entering and are never displayed. Restart the bot after changing secrets."
+        )
     elif verb=="logs":
         path=botdir(bid)/"bot.log"
         if not path.exists(): await q.message.reply_text("No log file.")
