@@ -275,7 +275,9 @@ async def menu_callback(update, context):
     elif q.data=="github":
         context.user_data["awaiting_github"]=True
         await q.message.reply_text("🔗 Send the public GitHub repository URL. It must contain bot.py at its root.")
-    elif q.data=="adminpanel":\n        await admin_panel(update, context)\n    elif q.data=="help":
+    elif q.data=="adminpanel":
+        await admin_panel(update, context)
+    elif q.data=="help":
         await q.message.reply_text(
             "❔ **BotHost Help**\n\n• Upload a .py document\n• Import a public GitHub repo containing bot.py\n"
             "• Open My Bots to start, stop, restart, view logs or delete scripts\n"
@@ -365,7 +367,8 @@ def main():
     app.add_handler(CommandHandler("id",whoami))
     app.add_handler(CommandHandler("start",start))
     app.add_handler(CommandHandler("github",github))
-    app.add_handler(CommandHandler("bots",bots))\n    app.add_handler(CommandHandler("admin",admin_panel))
+    app.add_handler(CommandHandler("bots",bots))
+    app.add_handler(CommandHandler("admin",admin_panel))
     app.add_handler(CommandHandler("startbot",startbot))
     app.add_handler(CommandHandler("stopbot",stopbot))
     app.add_handler(CommandHandler("restartbot",restartbot))
