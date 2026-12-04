@@ -378,56 +378,95 @@ async def stop_script(message, bid):
         await message.reply_text(f"❌ Stop failed: {e}")
 
 async def action(update, context):
-    q=update.callback_query
-    if not admin(update): return await q.answer("Not authorized.", show_alert=True)
+    q = update.callback_query
+    if not admin(update):
+        await q.answer("Not authorized.", show_alert=True)
+        return
+
+    # Acknowledge immediately so Telegram does not leave the button spinning.
     await q.answer()
-    data=q.data.split(":")
-    if data[0]=="noop": return
-    if data[0]=="confirmdelete":
-        if len(data) != 2 or not data[1].isdigit():
-            return await q.message.reply_text("Invalid bot ID.")
-        bid=data[1]
-        if not botdir(bid).is_dir():
-            return await q.message.reply_text("That bot no longer exists.")
-        return await q.message.reply_text(f"Delete Bot #{bid} and its files?",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Yes, delete",callback_data=f"act:delete:{bid}"),
-                                                InlineKeyboardButton("Cancel",callback_data="bots")]]))
-    if data[0]!="act" or len(data)!=3: return
-    verb,bid=data[1],data[2]
-    if not bid.isdigit(): return
-    if not botdir(bid).is_dir():
-        return await q.message.reply_text("❌ Bot not found. Refresh My Bots.")
-    if verb=="start": await start_script(q.message,bid)
-    elif verb=="stop": await stop_script(q.message,bid)
-    elif verb=="restart":
-        await stop_script(q.message,bid)
-        await start_script(q.message,bid)
-    elif verb=="env":
-        await q.message.reply_text(
-            f"🔐 Secrets for Bot #{bid} are managed locally on your Termux device.\n"
-            f"Run: python env_manager.py {bid} set KEY_NAME\n"
-            f"List variable names: python env_manager.py {bid} list\n"
-            "Values are hidden while entering and are never displayed. Restart the bot after changing secrets."
-        )
-    elif verb=="logs":
-        path=botdir(bid)/"bot.log"
-        if not path.exists(): await q.message.reply_text("No log file.")
-        else: await q.message.reply_text(path.read_bytes()[-3000:].decode(errors="replace") or "(empty log)")
-    elif verb=="delete":
-        p=PROCS.get(bid)
-        if p and p.poll() is None:
-            try:
-                os.killpg(p.pid, signal.SIGTERM)
+    try:
+        parts = (q.data or "").split(":")
+        if parts[0] == "noop":
+            return
+
+        if parts[0] == "confirmdelete":
+            if len(parts) != 2 or not parts[1].isdigit():
+                await q.message.reply_text("Invalid bot ID.")
+                return
+            bid = parts[1]
+            if not botdir(bid).is_dir():
+                await q.message.reply_text("That bot no longer exists. Refresh My Bots.")
+                return
+            await q.message.reply_text(
+                f"Delete Bot #{bid} and its files?",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("Yes, delete", callback_data=f"act:delete:{bid}"),
+                    InlineKeyboardButton("Cancel", callback_data="bots")
+                ]])
+            )
+            return
+
+        if len(parts) != 3 or parts[0] != "act":
+            await q.message.reply_text("Unknown button action. Refresh My Bots.")
+            return
+
+        verb, bid = parts[1], parts[2]
+        if not bid.isdigit():
+            await q.message.reply_text("Invalid bot ID.")
+            return
+        folder = botdir(bid)
+        if not folder.is_dir():
+            await q.message.reply_text("❌ Bot not found. Refresh My Bots.")
+            return
+
+        if verb == "start":
+            await start_script(q.message, bid)
+        elif verb == "stop":
+            await stop_script(q.message, bid)
+        elif verb == "restart":
+            if process_alive(bid):
+                await stop_script(q.message, bid)
+            await start_script(q.message, bid)
+        elif verb == "env":
+            await q.message.reply_text(
+                f"🔐 Secrets for Bot #{bid} are managed locally on your Termux device.\\n"
+                f"Run: python env_manager.py {bid} set KEY_NAME\\n"
+                f"List variable names: python env_manager.py {bid} list\\n"
+                "Values are hidden and never displayed. Restart after changing secrets."
+            )
+            return
+        elif verb == "logs":
+            path = folder / "bot.log"
+            output = path.read_bytes()[-3000:].decode(errors="replace") if path.exists() else ""
+            await q.message.reply_text(output or "(No log output yet.)")
+            return
+        elif verb == "delete":
+            p = PROCS.get(bid)
+            if p and p.poll() is None:
                 try:
-                    await asyncio.to_thread(p.wait, 5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        shutil.rmtree(botdir(bid), ignore_errors=True)
-        PROCS.pop(bid, None)
-        await q.message.reply_text(f"🗑 Bot #{bid} deleted.")
-    await send_bots(q.message)
+                    os.killpg(p.pid, signal.SIGTERM)
+                    try:
+                        await asyncio.to_thread(p.wait, 5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(p.pid, signal.SIGKILL)
+                        await asyncio.to_thread(p.wait, 3)
+                except ProcessLookupError:
+                    pass
+            shutil.rmtree(folder, ignore_errors=True)
+            PROCS.pop(bid, None)
+            await q.message.reply_text(f"🗑 Bot #{bid} deleted.")
+        else:
+            await q.message.reply_text("Unknown action.")
+            return
+
+        await send_bots(q.message)
+    except Exception as exc:
+        LOG.exception("Button action failed: %s", q.data)
+        try:
+            await q.message.reply_text(f"❌ Action failed: {str(exc)[:700]}")
+        except Exception:
+            LOG.exception("Could not send callback error message")
 
 async def menu_callback(update, context):
     q=update.callback_query
