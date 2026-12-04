@@ -273,18 +273,18 @@ async def text_input(update, context):
         await show_home(update.effective_message)
     elif value == "❔ Help":
         await update.effective_message.reply_text(
-            "❔ BotHost Help\\n\\n"
-            "• Upload a trusted .py file\\n"
-            "• Import a public GitHub repository with bot.py at its root\\n"
-            "• My Bots lets you start, stop, restart, view logs and delete scripts\\n\\n"
+            "❔ BotHost Help\n\n"
+            "• Upload a trusted .py file\n"
+            "• Import a public GitHub repository with bot.py at its root\n"
+            "• My Bots lets you start, stop, restart, view logs and delete scripts\n\n"
             "🔒 Admin-only personal runner. Scripts execute with this device account's permissions. "
-            "Only run code you trust.\\n\\n"
+            "Only run code you trust.\n\n"
             "Support: @MEGHABHAILODDER",
             reply_markup=home_keyboard()
         )
     elif value == "🆘 Support":
         await update.effective_message.reply_text(
-            "🆘 BotHost Support\\nContact: @MEGHABHAILODDER",
+            "🆘 BotHost Support\nContact: @MEGHABHAILODDER",
             reply_markup=home_keyboard()
         )
     else:
